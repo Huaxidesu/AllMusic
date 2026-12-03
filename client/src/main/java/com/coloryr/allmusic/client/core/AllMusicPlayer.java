@@ -8,6 +8,7 @@ import com.coloryr.allmusic.client.core.player.decoder.m4a.FragmentedM4ADecoder;
 import com.coloryr.allmusic.client.core.player.decoder.m4a.M4ADecoder;
 import com.coloryr.allmusic.client.core.player.decoder.mp3.Mp3Decoder;
 import com.coloryr.allmusic.client.core.player.decoder.ogg.OggDecoder;
+import com.coloryr.allmusic.codec.PlayHeaders;
 import org.apache.hc.client5.http.classic.methods.HttpGet;
 import org.apache.hc.client5.http.impl.classic.CloseableHttpResponse;
 import org.apache.hc.core5.http.Header;
@@ -22,11 +23,11 @@ import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.net.URI;
 import java.nio.Buffer;
 import java.nio.ByteBuffer;
 import java.nio.IntBuffer;
-import java.util.Locale;
+import java.util.Collections;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Stack;
 import java.util.concurrent.Semaphore;
@@ -111,13 +112,7 @@ public class AllMusicPlayer extends InputStream {
     public void connect() throws IOException {
         streamClose();
         contentLength = -1;
-        HttpGet request = new HttpGet(nowTask.url);
-        request.setHeader("Range", "bytes=" + local + "-");
-        // B 站 CDN 的部分主机要求站内来源，缺失会返回 403。
-        if (isBilibiliHost(nowTask.url)) {
-            request.setHeader("Referer", "https://www.bilibili.com/");
-            request.setHeader("Origin", "https://www.bilibili.com");
-        }
+        HttpGet request = createAudioRequest(nowTask, local);
         response = AllMusicCore.client.execute(request);
         int statusCode = response.getCode();
         if (statusCode < 200 || statusCode >= 400) {
@@ -442,11 +437,22 @@ public class AllMusicPlayer extends InputStream {
     }
 
     public void setMusic(String url) {
-        if (nowTask != null && nowTask.url.equalsIgnoreCase(url)) {
+        setMusic(url, Collections.emptyMap());
+    }
+
+    /**
+     * 设置待播放音频链接并附带自定义 HTTP 请求头。
+     *
+     * @param url     音频链接
+     * @param headers 附加 HTTP 请求头
+     */
+    public void setMusic(String url, Map<String, String> headers) {
+        Map<String, String> safeHeaders = PlayHeaders.sanitize(headers);
+        if (isSameTask(nowTask, url, safeHeaders)) {
             return;
         }
         for (PlayTaskObj item : tasks) {
-            if (item.url.equalsIgnoreCase(url)) {
+            if (isSameTask(item, url, safeHeaders)) {
                 return;
             }
         }
@@ -455,30 +461,28 @@ public class AllMusicPlayer extends InputStream {
         PlayTaskObj taskObj = new PlayTaskObj();
         taskObj.time = 0;
         taskObj.url = url;
+        taskObj.headers = safeHeaders;
         tasks.push(taskObj);
         semaphore.release();
     }
 
-    /**
-     * 判断请求地址主机是否属于 B 站域名。
-     */
-    static boolean isBilibiliHost(String url) {
-        if (url == null || url.isEmpty()) {
+    static boolean isSameTask(PlayTaskObj task, String url, Map<String, String> sanitizedHeaders) {
+        if (task == null || task.url == null || url == null || !task.url.equalsIgnoreCase(url)) {
             return false;
         }
-        try {
-            String host = URI.create(url).getHost();
-            if (host == null) {
-                return false;
-            }
-            String lower = host.toLowerCase(Locale.ROOT);
-            return lower.equals("bilivideo.com") || lower.endsWith(".bilivideo.com")
-                    || lower.equals("bilivideo.cn") || lower.endsWith(".bilivideo.cn")
-                    || lower.equals("hdslb.com") || lower.endsWith(".hdslb.com")
-                    || lower.equals("bilibili.com") || lower.endsWith(".bilibili.com");
-        } catch (IllegalArgumentException e) {
-            return false;
+        Map<String, String> existing = task.headers == null ? Collections.emptyMap() : task.headers;
+        Map<String, String> expected = sanitizedHeaders == null ? Collections.emptyMap() : sanitizedHeaders;
+        return Objects.equals(existing, expected);
+    }
+
+    static HttpGet createAudioRequest(PlayTaskObj task, long offset) {
+        HttpGet request = new HttpGet(task.url);
+        Map<String, String> safeHeaders = PlayHeaders.sanitize(task.headers);
+        for (Map.Entry<String, String> entry : safeHeaders.entrySet()) {
+            request.setHeader(entry.getKey(), entry.getValue());
         }
+        request.setHeader("Range", "bytes=" + offset + "-");
+        return request;
     }
 
     /**

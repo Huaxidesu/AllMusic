@@ -5,6 +5,7 @@ import com.coloryr.allmusic.codec.CommandType;
 import com.coloryr.allmusic.codec.HudPosObj;
 import com.coloryr.allmusic.codec.MusicPack;
 import com.coloryr.allmusic.codec.MusicPacketCodec;
+import com.coloryr.allmusic.codec.PlayHeaders;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import io.netty.buffer.ByteBuf;
@@ -29,9 +30,11 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 
@@ -80,6 +83,10 @@ public class AllMusicCore {
      * 界面显示内容
      */
     private static AllMusicHud hud;
+    /**
+     * 最近一次收到的待绑定播放请求头。
+     */
+    private static volatile PendingPlayHeaders pendingHeaders;
 
     public static final ScheduledExecutorService service = Executors.newScheduledThreadPool(4);
 
@@ -418,12 +425,51 @@ public class AllMusicCore {
      * 退出服务器时
      */
     public static void onServerQuit() {
+        clearPendingHeaders();
         try {
             stopPlaying();
         } catch (Exception e) {
             e.printStackTrace();
         }
-        hud.close();
+        if (hud != null) {
+            hud.close();
+        }
+    }
+
+    static void recordPendingHeaders(String url, Map<String, String> headers) {
+        if (url == null || url.isEmpty()) {
+            pendingHeaders = null;
+            return;
+        }
+        Map<String, String> safe = PlayHeaders.sanitize(headers);
+        if (safe.isEmpty()) {
+            pendingHeaders = null;
+            return;
+        }
+        pendingHeaders = new PendingPlayHeaders(url, safe);
+    }
+
+    static Map<String, String> consumePendingHeadersForPlay(String url) {
+        PendingPlayHeaders pending = pendingHeaders;
+        pendingHeaders = null;
+        if (pending == null || url == null || !Objects.equals(pending.url, url)) {
+            return Collections.emptyMap();
+        }
+        return pending.headers;
+    }
+
+    static void clearPendingHeaders() {
+        pendingHeaders = null;
+    }
+
+    private static final class PendingPlayHeaders {
+        final String url;
+        final Map<String, String> headers;
+
+        PendingPlayHeaders(String url, Map<String, String> headers) {
+            this.url = url;
+            this.headers = headers;
+        }
     }
 
     /**
@@ -490,16 +536,22 @@ public class AllMusicCore {
                 MusicPack.StringMusicPack pack3 = (MusicPack.StringMusicPack) pack;
                 hud.setInfo(pack3.data);
                 break;
+            case PLAY_HEADERS:
+                MusicPack.PlayHeadersMusicPack packHeaders = (MusicPack.PlayHeadersMusicPack) pack;
+                recordPendingHeaders(packHeaders.url, packHeaders.headers);
+                break;
             case PLAY:
                 MusicPack.StringMusicPack pack5 = (MusicPack.StringMusicPack) pack;
+                Map<String, String> playHeaders = consumePendingHeadersForPlay(pack5.data);
                 stopPlaying();
-                player.setMusic(pack5.data);
+                player.setMusic(pack5.data, playHeaders);
                 break;
             case IMG:
                 MusicPack.StringMusicPack pack6 = (MusicPack.StringMusicPack) pack;
                 hud.setImg(pack6.data);
                 break;
             case STOP:
+                clearPendingHeaders();
                 stopPlaying();
                 break;
             case CLEAR:
