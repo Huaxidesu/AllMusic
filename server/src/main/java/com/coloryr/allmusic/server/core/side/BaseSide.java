@@ -3,6 +3,7 @@ package com.coloryr.allmusic.server.core.side;
 import com.coloryr.allmusic.codec.CommandType;
 import com.coloryr.allmusic.codec.HudPosObj;
 import com.coloryr.allmusic.codec.MusicPack;
+import com.coloryr.allmusic.codec.PlayHeaders;
 import com.coloryr.allmusic.server.core.AllMusic;
 import com.coloryr.allmusic.server.core.IMusicApi;
 import com.coloryr.allmusic.server.core.music.PlayMusic;
@@ -15,7 +16,9 @@ import net.kyori.adventure.text.minimessage.MiniMessage;
 
 import java.io.File;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.Locale;
+import java.util.Map;
 
 public abstract class BaseSide {
     /**
@@ -224,6 +227,17 @@ public abstract class BaseSide {
      * @param url    地址
      */
     public final void sendMusic(String player, String url) {
+        sendMusic(player, url, Collections.emptyMap());
+    }
+
+    /**
+     * 向指定玩家发送播放歌曲指令及附加 HTTP 请求头
+     *
+     * @param player  玩家
+     * @param url     地址
+     * @param headers 附加 HTTP 请求头
+     */
+    public final void sendMusic(String player, String url, Map<String, String> headers) {
         PlayMusic.addNowPlayPlayer(player);
         Object player1 = getPlayer(player);
         if (player1 == null)
@@ -231,6 +245,10 @@ public abstract class BaseSide {
         try {
             if (AllMusic.isSkip(player, getPlayerServer(player), false))
                 return;
+            Map<String, String> safeHeaders = PlayHeaders.sanitize(headers);
+            if (!safeHeaders.isEmpty()) {
+                send(player1, new MusicPack.PlayHeadersMusicPack(url, safeHeaders));
+            }
             send(player1, new MusicPack.StringMusicPack(CommandType.PLAY, url));
         } catch (Exception e) {
             AllMusic.log.data("<light_purple>[AllMusic]<red>歌曲指令发送出错");
@@ -442,6 +460,17 @@ public abstract class BaseSide {
      * @param url 歌曲Url
      */
     public final void sendMusic(String url) {
+        sendMusic(url, Collections.emptyMap());
+    }
+
+    /**
+     * 发送播放歌曲指令及附加 HTTP 请求头
+     *
+     * @param url     歌曲Url
+     * @param headers 附加 HTTP 请求头
+     */
+    public final void sendMusic(String url, Map<String, String> headers) {
+        Map<String, String> safeHeaders = PlayHeaders.sanitize(headers);
         for (Object player : getPlayers()) {
             String name = getPlayerName(player);
             if (name == null)
@@ -450,6 +479,9 @@ public abstract class BaseSide {
             if (AllMusic.isSkip(name, getPlayerServer(player), false))
                 continue;
             try {
+                if (!safeHeaders.isEmpty()) {
+                    send(player, new MusicPack.PlayHeadersMusicPack(url, safeHeaders));
+                }
                 send(player, new MusicPack.StringMusicPack(CommandType.PLAY, url));
                 PlayMusic.addNowPlayPlayer(name);
             } catch (Exception e) {

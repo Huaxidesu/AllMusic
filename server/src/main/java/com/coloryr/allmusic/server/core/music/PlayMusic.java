@@ -60,6 +60,10 @@ public class PlayMusic {
      */
     public static String url;
     /**
+     * 当前曲目下发至客户端的附加 HTTP 请求头
+     */
+    public static Map<String, String> headers = Collections.emptyMap();
+    /**
      * 错误次数
      */
     public static int error;
